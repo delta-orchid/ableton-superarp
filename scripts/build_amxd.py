@@ -215,6 +215,8 @@ class PatchBuilder:
                 "presentation_rect": pres_rect,
                 "text": "Hold",
                 "texton": "Hold",
+                "automation": "Off",
+                "automationon": "On",
                 "mode": 1,
                 "saved_attribute_attributes": {
                     "valueof": {
@@ -456,51 +458,53 @@ def build_patcher() -> dict:
         pb.connect(obs_id, 0, prep_obs, 0)
         pb.connect(prep_obs, 0, js_id, 0)
 
-    # --- Push 3 Encoder Banking (`live.banks`) ---
-    pb.add_box(
-        "newobj",
-        [630, 20, 75, 22],
-        obj_id="push_banks",
-        text="live.banks",
-        numinlets=1,
-        numoutlets=0,
-        outlettype=[],
-        extra={
-            "saved_object_attributes": {
-                "parameter_banks": {
-                    "0": {
-                        "index": 0,
-                        "name": "Arp",
-                        "parameters": [
-                            "low_rate",
-                            "low_type",
-                            "low_len",
-                            "low_oct",
-                            "high_rate",
-                            "high_type",
-                            "high_len",
-                            "high_oct",
-                        ],
-                    },
-                    "1": {
-                        "index": 1,
-                        "name": "Split & Feel",
-                        "parameters": [
-                            "arp_split",
-                            "low_gate",
-                            "high_gate",
-                            "hold",
-                            "velocity_mode",
-                            "-",
-                            "-",
-                            "-",
-                        ],
-                    },
-                },
-                "inherited_shortname": 1,
-            }
+    # --- Native Live 12 parameter registry & Push 3 banking ---
+    patcher_parameters = {
+        "low_rate": ["Low Rate", "Low Rate", 0],
+        "low_type": ["Low Type", "Low Type", 0],
+        "low_len": ["Low Length", "Low Len", 0],
+        "low_oct": ["Low Octaves", "Low Oct", 0],
+        "high_rate": ["High Rate", "High Rate", 0],
+        "high_type": ["High Type", "High Type", 0],
+        "high_len": ["High Length", "High Len", 0],
+        "high_oct": ["High Octaves", "High Oct", 0],
+        "arp_split": ["Arp Split", "Arp Split", 0],
+        "low_gate": ["Low Gate", "Low Gate", 0],
+        "high_gate": ["High Gate", "High Gate", 0],
+        "hold": ["Hold", "Hold", 0],
+        "velocity_mode": ["Velocity Mode", "Velocity", 0],
+        "parameterbanks": {
+            "0": {
+                "index": 0,
+                "name": "Arp",
+                "parameters": [
+                    "Low Rate",
+                    "Low Type",
+                    "Low Length",
+                    "Low Octaves",
+                    "High Rate",
+                    "High Type",
+                    "High Length",
+                    "High Octaves",
+                ],
+            },
+            "1": {
+                "index": 1,
+                "name": "Split & Feel",
+                "parameters": [
+                    "Arp Split",
+                    "Low Gate",
+                    "High Gate",
+                    "Hold",
+                    "Velocity Mode",
+                    "-",
+                    "-",
+                    "-",
+                ],
+            },
         },
-    )
+        "inherited_shortname": 1,
+    }
 
     return {
         "patcher": {
@@ -533,6 +537,7 @@ def build_patcher() -> dict:
             "subpatcher_template": "",
             "boxes": pb.boxes,
             "lines": pb.lines,
+            "parameters": patcher_parameters,
             "dependency_cache": [
                 {
                     "name": "superarp_engine.js",
@@ -626,20 +631,33 @@ def validate_amxd(amxd_path: Path) -> None:
     data = json.loads(ptch_bytes.decode("utf-8"))
     patcher = data["patcher"]
 
-    # Check all box IDs and parameter varnames
+    # Check all box IDs, parameter longnames, and Hold toggle attributes
     box_ids = set()
-    param_varnames = set()
-    banks_obj = None
+    param_longnames = set()
+    param_ids = set()
+    hold_box = None
 
     for entry in patcher["boxes"]:
         box = entry["box"]
         bid = box["id"]
         assert bid not in box_ids, f"Duplicate box ID: {bid}"
         box_ids.add(bid)
-        if box.get("parameter_enable") == 1 and box.get("varname"):
-            param_varnames.add(box["varname"])
-        if box.get("text") == "live.banks":
-            banks_obj = box
+        if box.get("parameter_enable") == 1:
+            param_ids.add(bid)
+            valueof = box.get("saved_attribute_attributes", {}).get("valueof", {})
+            longname = valueof.get("parameter_longname")
+            if longname:
+                param_longnames.add(longname)
+        if box.get("varname") == "hold":
+            hold_box = box
+
+    # Validate Hold toggle labels (matching Ableton's Filler.amxd schema)
+    assert hold_box is not None, "Missing hold parameter box"
+    assert hold_box["maxclass"] == "live.text", "Hold must remain a live.text toggle"
+    assert hold_box.get("automation") == "Off", "Hold automation must be 'Off'"
+    assert hold_box.get("automationon") == "On", "Hold automationon must be 'On'"
+    hold_enum = hold_box["saved_attribute_attributes"]["valueof"].get("parameter_enum")
+    assert hold_enum == ["Off", "On"], f"Hold parameter_enum must be ['Off', 'On'], got {hold_enum}"
 
     # Validate patchcords
     for entry in patcher["lines"]:
@@ -649,14 +667,24 @@ def validate_amxd(amxd_path: Path) -> None:
         assert src_id in box_ids, f"Patchcord source missing: {src_id}"
         assert dst_id in box_ids, f"Patchcord destination missing: {dst_id}"
 
-    # Validate Push banks
-    assert banks_obj is not None, "Missing live.banks object"
-    banks = banks_obj["saved_object_attributes"]["parameter_banks"]
+    # Validate native Live 12 patcher.parameters.parameterbanks
+    params_obj = patcher.get("parameters")
+    assert isinstance(params_obj, dict), "Missing top-level patcher.parameters"
+    for pid in param_ids:
+        assert pid in params_obj, f"Missing parameter entry in patcher.parameters for {pid}"
+    banks = params_obj.get("parameterbanks")
+    assert isinstance(banks, dict), "Missing patcher.parameters.parameterbanks"
     assert "0" in banks and "1" in banks, "Expected Page 1 (0) and Page 2 (1) banks"
     for bank_key, bank in banks.items():
         for pname in bank["parameters"]:
             if pname != "-":
-                assert pname in param_varnames, f"Bank {bank_key} references unknown param: {pname}"
+                assert pname in param_longnames, f"Bank {bank_key} references unknown parameter_longname: {pname}"
+
+    bank0 = banks["0"]["parameters"]
+    bank1 = banks["1"]["parameters"]
+    for moved in ("Arp Split", "Low Gate", "High Gate", "Hold"):
+        assert moved not in bank0, f"{moved} must NOT be in Bank 1"
+        assert moved in bank1, f"{moved} must be in Bank 2"
 
 
 def main() -> int:
