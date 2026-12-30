@@ -8,6 +8,7 @@
 ![Push 3 Standalone](https://img.shields.io/badge/Push_3-Standalone-orange.svg?style=flat-square)
 ![Max for Live MIDI Effect](https://img.shields.io/badge/Max_for_Live-MIDI_Effect-blue.svg?style=flat-square)
 ![Engine ES5 JS](https://img.shields.io/badge/Engine-ES5_JS-yellow.svg?style=flat-square)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg?style=flat-square)](LICENSE)
 
 </div>
 
@@ -123,4 +124,4 @@ python3 scripts/build_amxd.py
 
 ## License
 
-No license file is currently present in this repository.
+MIT — see [LICENSE](LICENSE).
